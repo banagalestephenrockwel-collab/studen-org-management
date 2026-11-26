@@ -1,0 +1,552 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Student Organization Manager</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>🎓 Student Organization Manager</h1>
+    <select id="orgSel" style="width:auto;min-width:220px"></select>
+    <input id="newOrg" placeholder="New organization name" style="width:190px">
+    <button class="b" data-a="addOrg">+ Add</button>
+  </header>
+  <main><div id="app"></div></main>
+  <div id="toast"></div>
+
+  <script>
+    class Person {
+      #id; #name; #email;
+      constructor(id, name, email) {
+        if (new.target === Person) throw new Error('Person is abstract.');
+        if (!id || !String(id).trim()) throw new Error('Student ID is required.');
+        this.#id = String(id).trim();
+        this.name = name;
+        this.email = email;
+      }
+      get id() { return this.#id; }
+      get name() { return this.#name; }
+      set name(v) {
+        if (!v || !String(v).trim()) throw new Error('Name is required.');
+        this.#name = String(v).trim();
+      }
+      get email() { return this.#email; }
+      set email(v) {
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v || '')) throw new Error('Please enter a valid email address.');
+        this.#email = v.trim();
+      }
+      get role() { throw new Error('Subclass must implement role.'); }
+      displayInfo() { return ['Name: ' + this.name, 'ID: ' + this.id, 'Email: ' + this.email]; }
+    }
+
+    class Student extends Person {
+      #course; #year;
+      constructor(id, name, email, course, year) {
+        super(id, name, email);
+        this.course = course;
+        this.year = year;
+      }
+      get course() { return this.#course; }
+      set course(v) {
+        if (!v || !String(v).trim()) throw new Error('Course is required.');
+        this.#course = String(v).trim();
+      }
+      get year() { return this.#year; }
+      set year(v) {
+        v = Number(v);
+        if (!Number.isInteger(v) || v < 1 || v > 6) throw new Error('Year level must be 1 to 6.');
+        this.#year = v;
+      }
+      get role() { return 'Student'; }
+      displayInfo() { return [...super.displayInfo(), 'Course: ' + this.course, 'Year level: ' + this.year]; }
+    }
+
+    class Member extends Student {
+      #joined; #active;
+      constructor(id, name, email, course, year, joined = new Date().toISOString().slice(0, 10), active = true) {
+        super(id, name, email, course, year);
+        this.#joined = joined;
+        this.#active = active;
+      }
+      static copy(m) { return new Member(m.id, m.name, m.email, m.course, m.year, m.joined, m.active); }
+      get joined() { return this.#joined; }
+      get active() { return this.#active; }
+      set active(v) { this.#active = !!v; }
+      get title() { return 'Member'; }
+      get role() { return 'Member'; }
+      displayInfo() { return [...super.displayInfo(), 'Joined: ' + this.joined, 'Status: ' + (this.active ? 'Active' : 'Inactive')]; }
+    }
+
+    class Officer extends Member {
+      #position;
+      constructor(member, position) {
+        super(member.id, member.name, member.email, member.course, member.year, member.joined, member.active);
+        this.#position = position;
+      }
+      get position() { return this.#position; }
+      get title() { return this.#position; }
+      get role() { return 'Officer: ' + this.#position; }
+      displayInfo() { return [...super.displayInfo(), 'Position: ' + this.#position]; }
+    }
+
+    const POSITIONS = ['President', 'Vice President', 'Secretary', 'Treasurer', 'Auditor', 'Public Relations Officer'];
+
+    class Activity {
+      #title; #date; #venue; #attendees = new Set();
+      constructor(title, date, venue) {
+        if (new.target === Activity) throw new Error('Activity is abstract.');
+        if (!title || !title.trim()) throw new Error('Activity title is required.');
+        if (!date) throw new Error('Activity date is required.');
+        if (!venue || !venue.trim()) throw new Error('Venue is required.');
+        this.#title = title.trim();
+        this.#date = date;
+        this.#venue = venue.trim();
+      }
+      get title() { return this.#title; }
+      get date() { return this.#date; }
+      get venue() { return this.#venue; }
+      get attendees() { return [...this.#attendees]; }
+      setAttendance(ids) { this.#attendees = new Set(ids); }
+      attendedBy(id) { return this.#attendees.has(id); }
+      get type() { throw new Error('Subclass must implement type.'); }
+      get extra() { throw new Error('Subclass must implement extra.'); }
+    }
+
+    class Event extends Activity {
+      #budget;
+      constructor(title, date, venue, budget) {
+        super(title, date, venue);
+        budget = Number(budget || 0);
+        if (isNaN(budget) || budget < 0) throw new Error('Budget must be a positive number.');
+        this.#budget = budget;
+      }
+      get type() { return 'Event'; }
+      get raw() { return this.#budget; }
+      get extra() { return 'Budget: PHP ' + this.#budget.toLocaleString(undefined, { minimumFractionDigits: 2 }); }
+    }
+
+    class Meeting extends Activity {
+      #agenda;
+      constructor(title, date, venue, agenda) {
+        super(title, date, venue);
+        this.#agenda = (agenda || '').trim() || 'No agenda set';
+      }
+      get type() { return 'Meeting'; }
+      get raw() { return this.#agenda; }
+      get extra() { return 'Agenda: ' + this.#agenda; }
+    }
+
+    class Payment {
+      #memberId; #amount; #date;
+      constructor(memberId, amount, date) {
+        if (new.target === Payment) throw new Error('Payment is abstract.');
+        amount = Number(amount);
+        if (!memberId) throw new Error('Select a member.');
+        if (!Number.isFinite(amount) || amount <= 0) throw new Error('Amount must be greater than 0.');
+        if (!date) throw new Error('Payment date is required.');
+        this.#memberId = memberId;
+        this.#amount = amount;
+        this.#date = date;
+      }
+      get memberId() { return this.#memberId; }
+      get amount() { return this.#amount; }
+      get date() { return this.#date; }
+      get label() { return 'PHP ' + this.#amount.toLocaleString(undefined, { minimumFractionDigits: 2 }); }
+      get method() { throw new Error('Subclass must implement method.'); }
+      pay() { throw new Error('Subclass must implement pay().'); }
+    }
+
+    class CashPayment extends Payment {
+      get method() { return 'Cash'; }
+      pay() { return 'Cash Payment: Paid ' + this.label + ' in cash.'; }
+    }
+
+    class GCashPayment extends Payment {
+      get method() { return 'GCash'; }
+      pay() { return 'GCash Payment: Paid ' + this.label + ' using GCash.'; }
+    }
+
+    class CreditCardPayment extends Payment {
+      get method() { return 'Credit Card'; }
+      pay() { return 'Credit Card Payment: Paid ' + this.label + ' using card.'; }
+    }
+
+    const PAYMENT_TYPES = { 'Cash': CashPayment, 'GCash': GCashPayment, 'Credit Card': CreditCardPayment };
+
+    class Organization {
+      #name; #members = []; #activities = []; #payments = [];
+      constructor(name) {
+        if (!name || !name.trim()) throw new Error('Organization name is required.');
+        this.#name = name.trim();
+      }
+      get name() { return this.#name; }
+      get members() { return [...this.#members]; }
+      get activities() { return [...this.#activities]; }
+      get payments() { return [...this.#payments]; }
+      get officers() { return this.#members.filter(m => m instanceof Officer).sort((a, b) => POSITIONS.indexOf(a.position) - POSITIONS.indexOf(b.position)); }
+      find(id) { return this.#members.find(m => m.id === id); }
+      #need(id) {
+        const m = this.find(id);
+        if (!m) throw new Error('Member not found.');
+        return m;
+      }
+      register(m) {
+        if (this.find(m.id)) throw new Error('Student ID ' + m.id + ' is already registered.');
+        this.#members.push(m);
+      }
+      remove(id) {
+        const m = this.#need(id);
+        this.#members = this.#members.filter(x => x !== m);
+        this.#activities.forEach(a => a.setAttendance(a.attendees.filter(i => i !== id)));
+        this.#payments = this.#payments.filter(p => p.memberId !== id);
+      }
+      assignOfficer(id, pos) {
+        const m = this.#need(id);
+        const holder = this.officers.find(o => o.position === pos && o.id !== id);
+        if (holder) throw new Error(pos + ' is already held by ' + holder.name + '.');
+        this.#members[this.#members.indexOf(m)] = new Officer(m, pos);
+      }
+      removeOfficer(id) {
+        const m = this.#need(id);
+        if (!(m instanceof Officer)) throw new Error(m.name + ' is not an officer.');
+        this.#members[this.#members.indexOf(m)] = Member.copy(m);
+      }
+      addActivity(a) { this.#activities.push(a); }
+      removeActivity(a) { this.#activities = this.#activities.filter(x => x !== a); }
+      attendanceOf(id) { return this.#activities.filter(a => a.attendedBy(id)).length; }
+      addPayment(p) { this.#need(p.memberId); this.#payments.push(p); }
+      totalPaid(id) { return this.#payments.filter(p => p.memberId === id).reduce((sum, p) => sum + p.amount, 0); }
+
+      toJSON() {
+        return {
+          name: this.#name,
+          members: this.#members.map(m => ({ id: m.id, name: m.name, email: m.email, course: m.course, year: m.year, joined: m.joined, active: m.active, pos: m.position || null })),
+          activities: this.#activities.map(a => ({ type: a.type, title: a.title, date: a.date, venue: a.venue, raw: a.raw, att: a.attendees })),
+          payments: this.#payments.map(p => ({ method: p.method, member: p.memberId, amount: p.amount, date: p.date }))
+        };
+      }
+      static fromJSON(d) {
+        const o = new Organization(d.name);
+        d.members.forEach(x => {
+          let m = new Member(x.id, x.name, x.email, x.course, x.year, x.joined, x.active);
+          o.register(x.pos ? new Officer(m, x.pos) : m);
+        });
+        d.activities.forEach(x => {
+          const a = x.type === 'Event' ? new Event(x.title, x.date, x.venue, x.raw) : new Meeting(x.title, x.date, x.venue, x.raw);
+          a.setAttendance(x.att);
+          o.addActivity(a);
+        });
+        (d.payments || []).forEach(x => o.addPayment(new PAYMENT_TYPES[x.method](x.member, x.amount, x.date)));
+        return o;
+      }
+    }
+
+    const KEY = 'student-org-manager-v1';
+    let orgs = [], cur = 0, tab = 'members', editId = null, openAtt = null, recId = null, search = '';
+    const $ = s => document.querySelector(s);
+    const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const v = id => ($('#' + id) || {}).value || '';
+    const today = () => new Date().toISOString().slice(0, 10);
+    const org = () => orgs[cur];
+
+    function save() {
+      try {
+        localStorage.setItem(KEY, JSON.stringify(orgs));
+      } catch (e) {}
+    }
+    function load() {
+      try {
+        const d = JSON.parse(localStorage.getItem(KEY));
+        if (d && d.length) orgs = d.map(Organization.fromJSON);
+      } catch (e) {}
+      if (!orgs.length) seed();
+    }
+    function seed() {
+      const o = new Organization('Association of IT Students');
+      o.register(new Member('2023-0001', 'Maria Santos', 'maria@example.com', 'BSIT', 3));
+      o.register(new Member('2023-0002', 'Juan Reyes', 'juan@example.com', 'BSIT', 3));
+      o.register(new Member('2024-0105', 'Ana Lopez', 'ana@example.com', 'BSIT', 2));
+      o.register(new Member('2024-0210', 'Carlo Mendoza', 'carlo@example.com', 'BSCS', 2));
+      o.assignOfficer('2023-0001', 'President');
+      o.assignOfficer('2023-0002', 'Secretary');
+      const m = new Meeting('General Assembly', today(), 'Room 101', 'Plan for the semester');
+      m.setAttendance(['2023-0001', '2023-0002', '2024-0105']);
+      o.addActivity(m);
+      o.addActivity(new Event('Tech Seminar', today(), 'Auditorium', 5000));
+      o.addPayment(new CashPayment('2023-0001', 1250, today()));
+      o.addPayment(new GCashPayment('2023-0002', 1250, today()));
+      o.addPayment(new CreditCardPayment('2024-0105', 1250, today()));
+      orgs = [o];
+    }
+    function toast(msg) {
+      const t = $('#toast');
+      t.textContent = msg;
+      t.classList.add('show');
+      clearTimeout(toast.t);
+      toast.t = setTimeout(() => t.classList.remove('show'), 2800);
+    }
+    function act(fn) {
+      try {
+        fn();
+        save();
+        render();
+      } catch (e) {
+        toast(e.message);
+      }
+    }
+
+    function render() {
+      $('#orgSel').innerHTML = orgs.map((o, i) => `<option value="${i}" ${i === cur ? 'selected' : ''}>${esc(o.name)}</option>`).join('');
+      const o = org(), ms = o.members;
+      const tabs = [['members', 'Members'], ['officers', 'Officers'], ['activities', 'Activities'], ['payments', 'Payments'], ['records', 'Member Records']];
+      $('#app').innerHTML = `
+        <div class="stats">
+          <div class="stat"><b>${ms.length}</b><span>Members</span></div>
+          <div class="stat"><b>${o.officers.length}</b><span>Officers</span></div>
+          <div class="stat"><b>${o.activities.length}</b><span>Activities</span></div>
+        </div>
+        <nav>${tabs.map(t => `<button class="${tab === t[0] ? 'on' : ''}" data-a="tab" data-t="${t[0]}">${t[1]}</button>`).join('')}</nav>
+        ${{ members, officers, activities, payments, records }[tab]()}`;
+    }
+
+    function members() {
+      const e = editId ? org().find(editId) : null;
+      return `<div class="card"><h2>${e ? 'Edit member' : 'Register a new member'}</h2>
+        <div class="grid">
+          <div><label>Student ID</label><input id="f-id" value="${e ? esc(e.id) : ''}" ${e ? 'readonly' : ''}></div>
+          <div><label>Full name</label><input id="f-name" value="${e ? esc(e.name) : ''}"></div>
+          <div><label>Email</label><input id="f-email" value="${e ? esc(e.email) : ''}"></div>
+          <div><label>Course</label><input id="f-course" value="${e ? esc(e.course) : ''}"></div>
+          <div><label>Year level</label><select id="f-year">${[1, 2, 3, 4].map(n => `<option ${e && e.year === n ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+          <div><label>Status</label><select id="f-active"><option value="1">Active</option><option value="0" ${e && !e.active ? 'selected' : ''}>Inactive</option></select></div>
+        </div>
+        <div class="row"><button class="b" data-a="${e ? 'saveMember' : 'addMember'}">${e ? 'Save changes' : 'Register member'}</button>
+        ${e ? '<button class="g" data-a="cancelEdit">Cancel</button>' : ''}</div></div>
+        <div class="card"><h2>Member list</h2>
+          <input id="search" placeholder="Search by name, ID or course…" value="${esc(search)}" style="margin-bottom:10px">
+          <div class="tw"><table><thead><tr><th>ID</th><th>Name</th><th>Course</th><th>Role</th><th>Status</th><th></th></tr></thead>
+          <tbody id="mrows">${memberRows()}</tbody></table></div></div>`;
+    }
+
+    function memberRows() {
+      const q = search.toLowerCase();
+      const list = org().members.filter(m => !q || [m.name, m.id, m.course].some(x => x.toLowerCase().includes(q)));
+      if (!list.length) return '<tr><td colspan="6" class="empty">No members found.</td></tr>';
+      return list.map(m => `<tr><td>${esc(m.id)}</td><td>${esc(m.name)}<br><small style="color:var(--mut)">${esc(m.email)}</small></td>
+        <td>${esc(m.course)} – Y${m.year}</td><td><span class="tag ${m instanceof Officer ? 'o' : ''}">${esc(m.title)}</span></td>
+        <td><span class="tag ${m.active ? '' : 'off'}">${m.active ? 'Active' : 'Inactive'}</span></td>
+        <td style="white-space:nowrap"><button class="g" data-a="edit" data-id="${esc(m.id)}">Edit</button>
+        <button class="g d" data-a="del" data-id="${esc(m.id)}">Remove</button></td></tr>`).join('');
+    }
+
+    function officers() {
+      const ms = org().members, os = org().officers;
+      return `<div class="card"><h2>Assign an officer</h2>
+        <div class="grid"><div><label>Member</label><select id="o-m">${ms.map(m => `<option value="${esc(m.id)}">${esc(m.name)} (${esc(m.id)})</option>`).join('')}</select></div>
+        <div><label>Position</label><select id="o-p">${POSITIONS.map(p => `<option>${p}</option>`).join('')}</select></div></div>
+        <div class="row"><button class="b" data-a="assign">Assign position</button></div></div>
+        <div class="card"><h2>Current officers</h2>${os.length ? `<div class="tw"><table><thead><tr><th>Position</th><th>Name</th><th>ID</th><th></th></tr></thead><tbody>
+        ${os.map(o => `<tr><td><span class="tag o">${esc(o.position)}</span></td><td>${esc(o.name)}</td><td>${esc(o.id)}</td>
+        <td><button class="g d" data-a="unassign" data-id="${esc(o.id)}">Remove role</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No officers assigned yet.</div>'}</div>`;
+    }
+
+    function activities() {
+      const acts = org().activities, ms = org().members;
+      return `<div class="card"><h2>New activity</h2>
+        <div class="grid">
+          <div><label>Type</label><select id="a-type"><option>Event</option><option>Meeting</option></select></div>
+          <div><label>Title</label><input id="a-title"></div>
+          <div><label>Date</label><input id="a-date" type="date" value="${today()}"></div>
+          <div><label>Venue</label><input id="a-venue"></div>
+          <div><label id="a-xl">Budget (PHP)</label><input id="a-extra"></div>
+        </div><div class="row"><button class="b" data-a="addAct">Add activity</button></div></div>
+        <div class="card"><h2>Activities</h2>${acts.length ? acts.map((a, i) => `
+          <div style="border-bottom:1px solid var(--bd);padding:10px 0">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+              <span class="tag ${a.type === 'Event' ? 'o' : ''}">${a.type}</span><b>${esc(a.title)}</b>
+              <span style="color:var(--mut)">${a.date} · ${esc(a.venue)}</span>
+              <span style="margin-left:auto"><button class="g" data-a="att" data-i="${i}">Attendance (${a.attendees.length}/${ms.length})</button>
+              <button class="g d" data-a="delAct" data-i="${i}">Delete</button></span></div>
+            <div style="color:var(--mut);font-size:13px;margin-top:4px">${esc(a.extra)}</div>
+            ${openAtt === i ? `<div class="att">${ms.map(m => `<label><input type="checkbox" class="ck" value="${esc(m.id)}" ${a.attendedBy(m.id) ? 'checked' : ''}> ${esc(m.name)} <small style="color:var(--mut)">${esc(m.id)}</small></label>`).join('') || 'No members yet.'}
+            <div class="row"><button class="b" data-a="saveAtt" data-i="${i}">Save attendance</button></div></div>` : ''}
+          </div>`).join('') : '<div class="empty">No activities yet.</div>'}</div>`;
+    }
+
+    function payments() {
+      const ms = org().members, ps = org().payments;
+      const nameOf = id => (org().find(id) || {}).name || id;
+      return `<div class="card"><h2>Record a payment</h2>
+        <div class="grid">
+          <div><label>Member</label><select id="p-m">${ms.map(m => `<option value="${esc(m.id)}">${esc(m.name)} (${esc(m.id)})</option>`).join('')}</select></div>
+          <div><label>Method</label><select id="p-t">${Object.keys(PAYMENT_TYPES).map(t => `<option>${t}</option>`).join('')}</select></div>
+          <div><label>Amount (PHP)</label><input id="p-a" type="number" min="0" step="0.01" placeholder="e.g. 1250"></div>
+          <div><label>Date</label><input id="p-d" type="date" value="${today()}"></div>
+        </div>
+        <div class="row"><button class="b" data-a="pay">Process payment</button></div></div>
+        <div class="card"><h2>Payment history</h2>${ps.length ? `<div class="tw"><table><thead><tr><th>Date</th><th>Member</th><th>Method</th><th>Receipt</th></tr></thead><tbody>
+        ${ps.map(p => `<tr><td>${p.date}</td><td>${esc(nameOf(p.memberId))}</td><td><span class="tag">${p.method}</span></td><td>${esc(p.pay())}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No payments yet.</div>'}</div>`;
+    }
+
+    function records() {
+      const ms = org().members;
+      if (!ms.length) return '<div class="card empty">No members yet.</div>';
+      const m = org().find(recId) || ms[0], acts = org().activities;
+      return `<div class="card"><div class="grid"><div><label>Select member</label><select id="r-m" data-ch="rec">
+        ${ms.map(x => `<option value="${esc(x.id)}" ${x.id === m.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div></div></div>
+        <div class="card"><h2>${esc(m.name)}</h2>
+        <p style="margin:0 0 10px;color:var(--mut)">${m.displayInfo().map(line => esc(line)).join('<br>')}</p>
+        <span class="tag ${m instanceof Officer ? 'o' : ''}">${esc(m.role)}</span>
+        <h2 style="margin-top:16px">Total paid: PHP ${org().totalPaid(m.id).toLocaleString(undefined, { minimumFractionDigits: 2 })}</h2>
+        <h2 style="margin-top:16px">Attendance: ${org().attendanceOf(m.id)} of ${acts.length} activities</h2>
+        ${acts.map(a => `<div style="padding:5px 0">${a.attendedBy(m.id) ? '✅' : '⬜'} ${esc(a.title)} <span style="color:var(--mut)">(${a.type}, ${a.date})</span></div>`).join('') || '<div class="empty">No activities yet.</div>'}</div>`;
+    }
+
+    document.addEventListener('click', ev => {
+      const b = ev.target.closest('[data-a]');
+      if (!b) return;
+
+      const a = b.dataset.a;
+      const id = b.dataset.id;
+      const i = +b.dataset.i;
+
+      if (a === 'tab') {
+        tab = b.dataset.t;
+        editId = null;
+        openAtt = null;
+        return render();
+      }
+
+      if (a === 'edit') {
+        editId = id;
+        return render();
+      }
+
+      if (a === 'cancelEdit') {
+        editId = null;
+        return render();
+      }
+
+      if (a === 'att') {
+        openAtt = openAtt === i ? null : i;
+        return render();
+      }
+
+      if (a === 'addOrg') {
+        return act(() => {
+          orgs.push(new Organization(v('newOrg')));
+          cur = orgs.length - 1;
+          $('#newOrg').value = '';
+          editId = null;
+          toast('Organization added');
+        });
+      }
+
+      if (a === 'addMember') {
+        return act(() => {
+          org().register(new Member(v('f-id'), v('f-name'), v('f-email'), v('f-course'), v('f-year')));
+          org().find(v('f-id').trim()).active = v('f-active') === '1';
+          toast('Member registered');
+        });
+      }
+
+      if (a === 'saveMember') {
+        return act(() => {
+          const m = org().find(editId);
+          m.name = v('f-name');
+          m.email = v('f-email');
+          m.course = v('f-course');
+          m.year = v('f-year');
+          m.active = v('f-active') === '1';
+          editId = null;
+          toast('Member updated');
+        });
+      }
+
+      if (a === 'del') {
+        return act(() => {
+          org().remove(id);
+          if (editId === id) editId = null;
+          toast('Member removed');
+        });
+      }
+
+      if (a === 'assign') {
+        return act(() => {
+          if (!v('o-m')) throw new Error('Register a member first.');
+          org().assignOfficer(v('o-m'), v('o-p'));
+          toast('Officer assigned');
+        });
+      }
+
+      if (a === 'unassign') {
+        return act(() => org().removeOfficer(id));
+      }
+
+      if (a === 'addAct') {
+        return act(() => {
+          const type = v('a-type');
+          const args = [v('a-title'), v('a-date'), v('a-venue'), v('a-extra')];
+          org().addActivity(type === 'Event' ? new Event(...args) : new Meeting(...args));
+          toast('Activity added');
+        });
+      }
+
+      if (a === 'saveAtt') {
+        return act(() => {
+          const ids = [...document.querySelectorAll('.ck:checked')].map(c => c.value);
+          org().activities[i].setAttendance(ids);
+          openAtt = null;
+          toast('Attendance saved');
+        });
+      }
+
+      if (a === 'pay') {
+        return act(() => {
+          if (!v('p-m')) throw new Error('Register a member first.');
+          org().addPayment(new PAYMENT_TYPES[v('p-t')](v('p-m'), v('p-a'), v('p-d')));
+          toast('Payment processed');
+        });
+      }
+
+      if (a === 'delAct') {
+        return act(() => {
+          org().removeActivity(org().activities[i]);
+          openAtt = null;
+        });
+      }
+    });
+
+    document.addEventListener('input', ev => {
+      if (ev.target.id === 'search') {
+        search = ev.target.value;
+        $('#mrows').innerHTML = memberRows();
+      }
+    });
+
+    document.addEventListener('change', ev => {
+      if (ev.target.id === 'orgSel') {
+        cur = +ev.target.value;
+        editId = null;
+        openAtt = null;
+        recId = null;
+        return render();
+      }
+
+      if (ev.target.dataset.ch === 'rec') {
+        recId = ev.target.value;
+        return render();
+      }
+
+      if (ev.target.id === 'a-type') {
+        $('#a-xl').textContent = ev.target.value === 'Event' ? 'Budget (PHP)' : 'Agenda';
+      }
+    });
+
+    load(); render();
+  </script>
+  <script src="auth.js"></script>
+</body>
+</html>
