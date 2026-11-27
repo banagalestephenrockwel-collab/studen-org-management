@@ -138,6 +138,44 @@
       get extra() { return 'Agenda: ' + this.#agenda; }
     }
 
+    class Seminar extends Activity {
+  #speaker;
+
+  constructor(title, date, venue, speaker) {
+    super(title, date, venue);
+    this.#speaker = (speaker || '').trim() || 'TBA';
+  }
+
+  get type() { return 'Seminar'; }
+  get raw() { return this.#speaker; }
+  get extra() { return 'Speaker: ' + this.#speaker; }
+}
+
+class Workshop extends Activity {
+  #topic;
+
+  constructor(title, date, venue, topic) {
+    super(title, date, venue);
+    this.#topic = (topic || '').trim() || 'General topic';
+  }
+
+  get type() { return 'Workshop'; }
+  get raw() { return this.#topic; }
+  get extra() { return 'Topic: ' + this.#topic; }
+}
+
+class OutreachProgram extends Activity {
+  #beneficiaries;
+
+  constructor(title, date, venue, beneficiaries) {
+    super(title, date, venue);
+    this.#beneficiaries = (beneficiaries || '').trim() || 'Not specified';
+  }
+
+  get type() { return 'Outreach Program'; }
+  get raw() { return this.#beneficiaries; }
+  get extra() { return 'Beneficiaries: ' + this.#beneficiaries; }
+}
     class Payment {
       #memberId; #amount; #date;
       constructor(memberId, amount, date) {
@@ -234,7 +272,19 @@
           o.register(x.pos ? new Officer(m, x.pos) : m);
         });
         d.activities.forEach(x => {
-          const a = x.type === 'Event' ? new Event(x.title, x.date, x.venue, x.raw) : new Meeting(x.title, x.date, x.venue, x.raw);
+         const activityClasses = {
+  'Event': Event,
+  'Meeting': Meeting,
+  'Seminar': Seminar,
+  'Workshop': Workshop,
+  'Outreach Program': OutreachProgram
+};
+
+const ActivityClass = activityClasses[x.type];
+
+if (!ActivityClass) throw new Error('Unknown activity type: ' + x.type);
+
+const a = new ActivityClass(x.title, x.date, x.venue, x.raw);
           a.setAttendance(x.att);
           o.addActivity(a);
         });
@@ -242,6 +292,111 @@
         return o;
       }
     }
+
+
+class Report {
+  #organization;
+
+  constructor(organization) {
+    if (new.target === Report) {
+      throw new Error('Report is abstract.');
+    }
+
+    if (!organization) {
+      throw new Error('Organization is required.');
+    }
+
+    this.#organization = organization;
+  }
+
+  get organization() {
+    return this.#organization;
+  }
+
+  generate() {
+    throw new Error('Subclass must implement generate().');
+  }
+}
+
+// Attendance Report
+class AttendanceReport extends Report {
+  generate() {
+    const members = this.organization.members;
+    const activities = this.organization.activities;
+
+    const totalAttendance = activities.reduce(
+      (sum, activity) => sum + activity.attendees.length,
+      0
+    );
+
+    const possibleAttendance = activities.length * members.length;
+
+    const attendanceRate = possibleAttendance
+      ? (totalAttendance / possibleAttendance) * 100
+      : 0;
+
+    return {
+      totalMembers: members.length,
+      totalActivities: activities.length,
+      totalAttendance,
+      attendanceRate: attendanceRate.toFixed(1),
+      activities: activities.map(activity => ({
+        title: activity.title,
+        date: activity.date,
+        attended: activity.attendees.length,
+        total: members.length
+      }))
+    };
+  }
+}
+
+// Financial Report
+class FinancialReport extends Report {
+  generate() {
+    const payments = this.organization.payments;
+
+    const total = payments.reduce(
+      (sum, payment) => sum + payment.amount,
+      0
+    );
+
+    const byMethod = {};
+
+    payments.forEach(payment => {
+      byMethod[payment.method] =
+        (byMethod[payment.method] || 0) + payment.amount;
+    });
+
+    return {
+      total,
+      totalPayments: payments.length,
+      byMethod
+    };
+  }
+}
+
+// Activity Report
+class ActivityReport extends Report {
+  generate() {
+    const activities = this.organization.activities;
+    const byType = {};
+
+    activities.forEach(activity => {
+      byType[activity.type] = (byType[activity.type] || 0) + 1;
+    });
+
+    return {
+      totalActivities: activities.length,
+      byType,
+      activities: activities.map(activity => ({
+        title: activity.title,
+        type: activity.type,
+        date: activity.date,
+        venue: activity.venue
+      }))
+    };
+  }
+}
 
     const KEY = 'student-org-manager-v1';
     let orgs = [], cur = 0, tab = 'members', editId = null, openAtt = null, recId = null, search = '';
@@ -300,7 +455,14 @@
     function render() {
       $('#orgSel').innerHTML = orgs.map((o, i) => `<option value="${i}" ${i === cur ? 'selected' : ''}>${esc(o.name)}</option>`).join('');
       const o = org(), ms = o.members;
-      const tabs = [['members', 'Members'], ['officers', 'Officers'], ['activities', 'Activities'], ['payments', 'Payments'], ['records', 'Member Records']];
+      const tabs = [
+  ['members', 'Members'],
+  ['officers', 'Officers'],
+  ['activities', 'Activities'],
+  ['payments', 'Payments'],
+  ['records', 'Member Records'],
+  ['reports', 'Reports']
+];
       $('#app').innerHTML = `
         <div class="stats">
           <div class="stat"><b>${ms.length}</b><span>Members</span></div>
@@ -308,7 +470,8 @@
           <div class="stat"><b>${o.activities.length}</b><span>Activities</span></div>
         </div>
         <nav>${tabs.map(t => `<button class="${tab === t[0] ? 'on' : ''}" data-a="tab" data-t="${t[0]}">${t[1]}</button>`).join('')}</nav>
-        ${{ members, officers, activities, payments, records }[tab]()}`;
+        ${{ members, officers, activities, payments, records, reports }[tab]()}
+      `;
     }
 
     function members() {
@@ -356,7 +519,16 @@
       const acts = org().activities, ms = org().members;
       return `<div class="card"><h2>New activity</h2>
         <div class="grid">
-          <div><label>Type</label><select id="a-type"><option>Event</option><option>Meeting</option></select></div>
+         <div>
+  <label>Type</label>
+  <select id="a-type">
+    <option>Event</option>
+    <option>Meeting</option>
+    <option>Seminar</option>
+    <option>Workshop</option>
+    <option>Outreach Program</option>
+  </select>
+</div>
           <div><label>Title</label><input id="a-title"></div>
           <div><label>Date</label><input id="a-date" type="date" value="${today()}"></div>
           <div><label>Venue</label><input id="a-venue"></div>
@@ -404,13 +576,252 @@
         ${acts.map(a => `<div style="padding:5px 0">${a.attendedBy(m.id) ? '✅' : '⬜'} ${esc(a.title)} <span style="color:var(--mut)">(${a.type}, ${a.date})</span></div>`).join('') || '<div class="empty">No activities yet.</div>'}</div>`;
     }
 
+    function reports() {
+      return `
+        <div class="card">
+          <h2>Organization Reports</h2>
+          <p style="color:var(--mut)">
+            Generate reports using your organization's recorded data.
+          </p>
+    
+          <div class="grid">
+            <div>
+              <label>Report Type</label>
+              <select id="report-type">
+                <option value="attendance">Attendance Report</option>
+                <option value="financial">Financial Report</option>
+                <option value="activity">Activity Report</option>
+              </select>
+            </div>
+          </div>
+    
+          <div class="row">
+            <button class="b" data-a="generateReport">
+              Generate Report
+            </button>
+          </div>
+        </div>
+    
+        <div id="report-result"></div>
+      `;
+    }
+
     document.addEventListener('click', ev => {
+
       const b = ev.target.closest('[data-a]');
       if (!b) return;
 
       const a = b.dataset.a;
       const id = b.dataset.id;
       const i = +b.dataset.i;
+
+
+if (a === 'generateReport') {
+    const type = v('report-type');
+
+    const reportClasses = {
+        attendance: AttendanceReport,
+        financial: FinancialReport,
+        activity: ActivityReport
+    };
+
+    const ReportClass = reportClasses[type];
+
+    if (!ReportClass) {
+        return toast('Invalid report type.');
+    }
+
+    try {
+        const report = new ReportClass(org());
+        const result = report.generate();
+
+        const money = amount =>
+            'PHP ' + Number(amount).toLocaleString('en-PH', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2
+            });
+
+        let reportHTML = '';
+
+        if (type === 'attendance') {
+            reportHTML = `
+                <div class="stats">
+                    <div class="stat">
+                        <b>${result.totalMembers}</b>
+                        <span>Total Members</span>
+                    </div>
+                    <div class="stat">
+                        <b>${result.totalActivities}</b>
+                        <span>Total Activities</span>
+                    </div>
+                    <div class="stat">
+                        <b>${result.totalAttendance}</b>
+                        <span>Total Attendance</span>
+                    </div>
+                    <div class="stat">
+                        <b>${result.attendanceRate}%</b>
+                        <span>Attendance Rate</span>
+                    </div>
+                </div>
+
+                <h3>Activity Attendance</h3>
+
+                ${result.activities.length ? `
+                    <div class="tw">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Activity</th>
+                                    <th>Date</th>
+                                    <th>Attended</th>
+                                    <th>Total Members</th>
+                                    <th>Rate</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${result.activities.map(activity => `
+                                    <tr>
+                                        <td>${esc(activity.title)}</td>
+                                        <td>${esc(activity.date)}</td>
+                                        <td>${activity.attended}</td>
+                                        <td>${activity.total}</td>
+                                        <td>
+                                            ${activity.total
+                                                ? ((activity.attended / activity.total) * 100).toFixed(1)
+                                                : '0.0'}%
+                                        </td>
+                                    </tr>
+                                `).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                ` : '<div class="empty">No activities recorded yet.</div>'}
+            `;
+        }
+
+        else if (type === 'financial') {
+            reportHTML = `
+                <div class="stats">
+                    <div class="stat">
+                        <b>${money(result.total)}</b>
+                        <span>Total Collections</span>
+                    </div>
+                    <div class="stat">
+                        <b>${result.totalPayments}</b>
+                        <span>Total Payments</span>
+                    </div>
+                </div>
+
+                <h3>Collections by Payment Method</h3>
+
+                ${Object.keys(result.byMethod).length ? `
+                    <div class="tw">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Payment Method</th>
+                                    <th>Amount Collected</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${Object.entries(result.byMethod).map(([method, amount]) => `
+                                    <tr>
+                                        <td>${esc(method)}</td>
+                                        <td>${money(amount)}</td>
+                                    </tr>
+                                `).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                ` : '<div class="empty">No payments recorded yet.</div>'}
+            `;
+        }
+
+        else if (type === 'activity') {
+            reportHTML = `
+                <div class="stats">
+                    <div class="stat">
+                        <b>${result.totalActivities}</b>
+                        <span>Total Activities</span>
+                    </div>
+                </div>
+
+                <h3>Activities by Type</h3>
+
+                ${Object.keys(result.byType).length ? `
+                    <div class="tw">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Activity Type</th>
+                                    <th>Number of Activities</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${Object.entries(result.byType).map(([activityType, count]) => `
+                                    <tr>
+                                        <td>${esc(activityType)}</td>
+                                        <td>${count}</td>
+                                    </tr>
+                                `).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                ` : '<div class="empty">No activities recorded yet.</div>'}
+
+                <h3>Activity Details</h3>
+
+                ${result.activities.length ? `
+                    <div class="tw">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Title</th>
+                                    <th>Type</th>
+                                    <th>Date</th>
+                                    <th>Venue</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${result.activities.map(activity => `
+                                    <tr>
+                                        <td>${esc(activity.title)}</td>
+                                        <td>${esc(activity.type)}</td>
+                                        <td>${esc(activity.date)}</td>
+                                        <td>${esc(activity.venue)}</td>
+                                    </tr>
+                                `).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                ` : '<div class="empty">No activity details available.</div>'}
+            `;
+        }
+
+        const reportTitles = {
+            attendance: 'Attendance Report',
+            financial: 'Financial Report',
+            activity: 'Activity Report'
+        };
+
+        $('#report-result').innerHTML = `
+            <div class="card">
+                <h2>${reportTitles[type]}</h2>
+                <p style="color:var(--mut)">
+                    Organization: ${esc(org().name)}
+                </p>
+                ${reportHTML}
+            </div>
+        `;
+
+    } catch (e) {
+        toast(e.message);
+    }
+
+    return;
+}
+
+
 
       if (a === 'tab') {
         tab = b.dataset.t;
@@ -489,7 +900,19 @@
         return act(() => {
           const type = v('a-type');
           const args = [v('a-title'), v('a-date'), v('a-venue'), v('a-extra')];
-          org().addActivity(type === 'Event' ? new Event(...args) : new Meeting(...args));
+          const activityClasses = {
+  'Event': Event,
+  'Meeting': Meeting,
+  'Seminar': Seminar,
+  'Workshop': Workshop,
+  'Outreach Program': OutreachProgram
+};
+
+const ActivityClass = activityClasses[type];
+
+if (!ActivityClass) throw new Error('Invalid activity type.');
+
+org().addActivity(new ActivityClass(...args));
           toast('Activity added');
         });
       }
@@ -540,9 +963,20 @@
         return render();
       }
 
-      if (ev.target.id === 'a-type') {
-        $('#a-xl').textContent = ev.target.value === 'Event' ? 'Budget (PHP)' : 'Agenda';
-      }
+     if (ev.target.id === 'a-type') {
+  const labels = {
+    'Event': 'Budget (PHP)',
+    'Meeting': 'Agenda',
+    'Seminar': 'Speaker',
+    'Workshop': 'Topic',
+    'Outreach Program': 'Beneficiaries'
+  };
+
+  $('#a-xl').textContent = labels[ev.target.value] || 'Details';
+
+  $('#a-extra').type = ev.target.value === 'Event' ? 'number' : 'text';
+  $('#a-extra').placeholder = labels[ev.target.value] || 'Enter details';
+}
     });
 
     load(); render();
